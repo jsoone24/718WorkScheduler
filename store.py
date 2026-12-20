@@ -426,7 +426,7 @@ def load_ledger() -> dict:
         data.setdefault('available_days', {}).setdefault(u.name, 0)
         data.setdefault('last_outing', {})
     # `recorded_dates` is the set of ISO date strings already folded into the
-    # cumulative counters. Used to skip double-counting when a day is
+    # cumulative counters. Daily counts replace the previous contribution when a day is
     # re-generated (or when bulk-generation overlaps an existing run).
     data.setdefault('recorded_dates', [])
     return data

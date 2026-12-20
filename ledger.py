@@ -66,32 +66,55 @@ def work_count_for_solver(ledger: dict, users: List[User]) -> Dict[str, int]:
     }
 
 
+COUNTERS = ('work_count', 'available_days', 'pref_match_count', 'sf_credit_slots')
+
+
+class LegacyDay(ValueError):
+    """A total without a per-day breakdown cannot be reversed safely."""
+
+
+def without_day(book: dict, iso: str) -> dict:
+    """Copy only the mutable counters. A failed solve must leave the caller untouched."""
+    result = {**book, **{k: book.get(k, {}).copy() for k in COUNTERS}}
+    if iso in book.get('recorded_dates', []):
+        previous = book.get('daily_counts', {}).get(iso)
+        if previous is None:
+            raise LegacyDay("날짜별 통계가 없는 이전 근무표입니다. 기존 근무표와 통계를 유지했습니다.")
+        for key in COUNTERS:
+            for name, value in previous[key].items():
+                result[key][name] -= value
+    return result
+
+
 def update(
+    ledger: dict, schedule: Dict[str, List[Tuple[int, int]]],
+    candidate_users: List[User], today_group: int, date_str: str,
+    sf_users: List[User] | None = None,
+) -> None:
+    """Replace exactly one day's contribution, including standby credits."""
+    totals = without_day(ledger, date_str)
+    daily = {key: {} for key in COUNTERS}
+    _count(daily, schedule, candidate_users, today_group, sf_users)
+    for key in COUNTERS:
+        for name, value in daily[key].items():
+            totals[key][name] = totals[key].get(name, 0) + value
+        ledger[key] = totals[key]
+    ledger.setdefault('daily_counts', {})[date_str] = daily
+    recorded = ledger.setdefault('recorded_dates', [])
+    if date_str not in recorded:
+        recorded.append(date_str)
+        ledger['days_recorded'] = ledger.get('days_recorded', 0) + 1
+    ledger['last_date'] = max(ledger.get('last_date') or '', date_str)
+
+
+def _count(
     ledger: dict,
     schedule: Dict[str, List[Tuple[int, int]]],
     candidate_users: List[User],
     today_group: int,
-    date_str: str,
-    sf_users: List[User] = None,
+    sf_users: List[User] | None,
 ) -> None:
-    """
-    Fold today's schedule into the ledger's counters. Mutates `ledger` in place;
-    call store.save_ledger() afterwards to persist.
-
-    `schedule`         — what solver.solve_day() returned
-    `candidate_users`  — every user who was on regular duty today (active,
-                         not on vacation/outing/strike). Their available_days
-                         is bumped by 1, work_count by their actual slot count.
-    `today_group`      — 0/1/2 for A/B/C; needed for preference lookup
-    `date_str`         — ISO date string, stored in 'last_date'
-    `sf_users`         — users on strike-force standby today. Bumped same as
-                         candidates BUT credited with the day's average slots
-                         instead of zero, so they don't fall behind in
-                         fairness while serving SF.
-
-    The 'sf_credit_days' counter (per-user) is incremented separately so the
-    UI can show how many SF days have been credited.
-    """
+    """Compute ordinary shifts, preference matches and separate standby credits."""
     times = Timetable[today_group]
     group_letter = work_group[today_group]
 
@@ -141,13 +164,6 @@ def update(
             sf_credit_slots[user.name] = (
                 sf_credit_slots.get(user.name, 0) + sf_credit
             )
-
-    ledger['last_date'] = date_str
-    ledger['days_recorded'] = ledger.get('days_recorded', 0) + 1
-    recorded = ledger.setdefault('recorded_dates', [])
-    if date_str not in recorded:
-        recorded.append(date_str)
-
 
 def print_summary(ledger: dict) -> None:
     """Show cumulative counts with utilisation rate ((work + sf_credit) / avail)."""

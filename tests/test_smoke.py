@@ -129,15 +129,10 @@ def test_ledger_update_idempotent_on_recorded_dates(isolated_store):
     after_first = dict(book['work_count'])
     ledger.update(book, sched, active, 0, iso)
     after_second = dict(book['work_count'])
-    # `recorded_dates` must short-circuit the second call. Currently the
-    # caller is responsible for the recorded_dates check, so this test
-    # documents BEHAVIOUR: the ledger itself appends the date, and double
-    # calls without the caller-side guard *will* double-count. The web_app
-    # routes guard against this — see test_route_generate_idempotent below.
     assert sum(after_first.values()) > 0
-    assert iso in book.get('recorded_dates', [])
-    # second call appended again — that's the contract; the caller guards.
-    _ = after_second  # presence asserted via recorded_dates
+    assert after_first == after_second
+    assert book['days_recorded'] == 1
+    assert book['recorded_dates'] == [iso]
 
 
 def test_sf_credit_lands_in_separate_field(isolated_store):

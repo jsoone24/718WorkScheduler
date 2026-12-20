@@ -22,7 +22,6 @@ import ledger
 import store
 from constants import work_group
 from solver import (
-    solve_day,
     feasibility_report,
     print_schedule,
     STATUS_ABSENT,
@@ -66,31 +65,18 @@ def main() -> None:
         for issue in issues:
             print(f"  - {issue}")
 
-    book = store.load_ledger()
-    today_str = TODAY.isoformat()
-    if today_str in book.get('recorded_dates', []):
-        print(f"\n알림: 통계에 이미 {today_str} 기록이 있습니다. "
-              f"재실행 시 중복 집계되지 않으며, 같은 결과가 표시됩니다.")
-
-    schedule = solve_day(
-        today_group, is_weekend, active, statuses,
-        work_count_before=ledger.work_count_for_solver(book, active),
-    )
+    try:
+        schedule = domain.generate_and_persist(TODAY, active, longnight_names=LONG_NIGHT_NAMES)
+    except ledger.LegacyDay as exc:
+        print(exc)
+        return
     if schedule is None:
         print("\n실현 가능한 근무표가 없습니다. 휴가/외출/타격대 인원을 조정해 주세요.")
         return
 
     print_schedule(schedule, today_group, is_weekend)
 
-    # Persist the schedule and bump the ledger (idempotent on the same date
-    # via `recorded_dates` inside ledger.update).
-    store.save_schedule(TODAY, work_group[today_group], is_weekend, schedule)
-    candidates, sf_users = domain.split_for_ledger(active, statuses)
-    ledger.update(
-        book, schedule, candidates, today_group, today_str, sf_users=sf_users,
-    )
-    store.save_ledger(book)
-    ledger.print_summary(book)
+    ledger.print_summary(store.load_ledger())
 
 
 if __name__ == '__main__':

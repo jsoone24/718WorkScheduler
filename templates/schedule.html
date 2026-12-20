@@ -18,7 +18,9 @@
         {% endfor %}
     {% endif %}
 
-    {% if not has_schedule %}
+    {% if legacy %}
+    <p class="warning">이전 버전에서 만든 근무표입니다. 날짜별 통계가 없어 다시 편성할 수 없습니다.</p>
+    {% elif not has_schedule %}
     <form action="/schedule/{{ date }}/generate" method="post">
         <button type="submit">근무표 생성하기</button>
     </form>

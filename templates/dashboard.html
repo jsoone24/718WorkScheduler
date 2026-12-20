@@ -4,11 +4,15 @@
 <h1>오늘 ({{ today }})</h1>
 
 {% if auto_summary %}
-<div class="card" style="background:#f0fdf4; border-left:4px solid #16a34a;">
+<div role="status" class="card result{% if auto_summary.sched_failed %} partial{% endif %}">
     <strong>전체 자동 배정 결과</strong> —
     타격대 신규 {{ auto_summary.sf }}건 ·
     외출 신규 {{ auto_summary.outings }}건 ·
     근무표 신규 {{ auto_summary.sched_added }}일 (이미 있어서 건너뜀: {{ auto_summary.sched_skipped }}일{% if auto_summary.sched_failed > 0 %}, 실패: {{ auto_summary.sched_failed }}일{% endif %})
+    {% if auto_summary.dates %}
+    <p>편성하지 못한 날짜를 눌러 인원과 제약 조건을 확인하세요.</p>
+    {% for day in auto_summary.dates %}<a class="retry-day" href="/schedule/{{ day }}">{{ day }}</a>{% endfor %}
+    {% endif %}
 </div>
 {% endif %}
 

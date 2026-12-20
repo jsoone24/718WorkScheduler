@@ -4,15 +4,17 @@
 <h1>근무표</h1>
 
 {% if bulk_summary %}
-<div class="card" style="background:#f0fdf4; border-left:4px solid #16a34a;">
+<div role="status" class="card result{% if bulk_summary.fail %} partial{% endif %}">
     <strong>일괄 생성 결과</strong> —
     생성 {{ bulk_summary.ok }}일 ·
     이미 있어서 건너뜀 {{ bulk_summary.skip }}일 ·
     실패 {{ bulk_summary.fail }}일
     {% if bulk_summary.fail > 0 %}
     <p class="muted" style="margin-top:0.5rem;">
-        실패한 날은 보통 활성 인원 대비 demand가 너무 커서 그래요.
-        해당 날짜를 직접 들어가서 휴가/외출을 더 등록한 후 재시도하세요.
+        날짜를 선택해 당일 인원과 근무 조건을 확인하세요. 다시 생성하면 저장된 날짜는 건너뜁니다.
+        {% for day in failed_dates %}
+        <a class="retry-day" href="/schedule/{{ day }}">{{ day }}</a>
+        {% endfor %}
     </p>
     {% endif %}
 </div>
@@ -34,7 +36,7 @@
         </div>
         <button type="submit">근무표 보기</button>
         <p class="muted" style="margin: 0;">
-            아직 생성 안 된 날짜를 고르면 그 페이지에서 생성 버튼이 뜹니다.
+            근무표가 없는 날은 조회 후 새로 만들 수 있습니다.
         </p>
     </form>
 </div>
@@ -42,9 +44,7 @@
 <div class="card">
     <h2>일괄 생성</h2>
     <p class="muted">
-        지정한 범위의 모든 날짜에 대해 근무표를 한꺼번에 생성합니다.
-        이미 저장된 날짜는 건너뜁니다 (덮어쓰지 않음).
-        공정성 통계는 시간순으로 누적되어 적용됩니다. 최대 60일.
+        최대 60일까지 날짜순으로 편성합니다. 이미 저장한 근무표는 유지합니다.
     </p>
     <form action="/schedules/generate-range" method="post" class="inline">
         <div>
@@ -55,19 +55,7 @@
             <label for="range_end">종료일</label>
             <input type="date" id="range_end" name="end" value="{{ default_range_end }}" required>
         </div>
-        <button type="submit">범위 생성 실행</button>
-    </form>
-</div>
-
-<div class="card" style="background:#fef2f2; border-left:4px solid #dc2626;">
-    <h2 style="margin-top:0;">전체 초기화 (위험)</h2>
-    <p class="muted">
-        저장된 모든 근무표와 누적 통계를 삭제합니다. 외출/휴가/타격대/대원 정보는 유지됩니다.
-        룰이 바뀌어 기존 데이터와 안 맞을 때 (예: 균형 제약 도입 후) 사용하세요.
-    </p>
-    <form action="/schedules/wipe" method="post"
-          onsubmit="return confirm('정말 모든 근무표와 통계를 초기화하시겠습니까? 이 동작은 되돌릴 수 없습니다.');">
-        <button type="submit" class="danger">모든 근무표 + 통계 초기화</button>
+        <button type="submit">기간 근무표 만들기</button>
     </form>
 </div>
 
@@ -125,4 +113,16 @@
         <p class="muted">아직 생성된 근무표가 없습니다. 위에서 날짜를 선택해 생성하세요.</p>
     {% endif %}
 </div>
+<details class="card reset-tools">
+    <summary>근무표 및 통계 초기화</summary>
+    <p class="muted">
+        저장된 모든 근무표와 누적 통계를 삭제합니다. 외출/휴가/타격대/대원 정보는 유지됩니다.
+        되돌릴 수 없습니다. 먼저 data 폴더를 복사해 보관하세요.
+    </p>
+    <form action="/schedules/wipe" method="post"
+          onsubmit="return confirm('정말 모든 근무표와 통계를 초기화하시겠습니까? 이 동작은 되돌릴 수 없습니다.');">
+        <button type="submit" class="danger">모든 근무표 + 통계 초기화</button>
+    </form>
+</details>
+
 {% endblock %}

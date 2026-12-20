@@ -176,3 +176,17 @@ silently.
   to another unit means editing the time tables and capacity matrices.
 - **No Korean-holiday calendar.** Vacations and rotations follow the
   platoon's known anchor (2020-01-01 = Group B); no holiday handling.
+
+## Replanning a day
+
+When you regenerate a date, both the CLI and the web app remove that day's
+previous contribution before solving. A successful replacement updates shifts,
+preference matches, available days and standby credits. An infeasible solve
+leaves the saved roster and counters intact. Later rosters stay as scheduled.
+
+Older totals without a daily breakdown remain readable. Those dates cannot
+be overwritten safely. Back up the entire `data/` folder before any reset.
+Run one local process at a time. The two JSON files are saved separately.
+
+Batch results link directly to failed dates. Check absences and coverage on
+those days, then retry the range. Saved dates are skipped.

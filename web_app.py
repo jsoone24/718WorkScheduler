@@ -46,6 +46,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import domain
+from ledger import LegacyDay
 import ledger
 import store
 import outing_scheduler
@@ -122,6 +123,7 @@ def dashboard(
     auto_sched: Optional[int] = None,
     auto_skip: Optional[int] = None,
     auto_fail: Optional[int] = None,
+    auto_dates: str = '',
 ):
     today = datetime.date.today()
     group = domain.today_group(today)
@@ -154,6 +156,7 @@ def dashboard(
             'sched_added': auto_sched or 0,
             'sched_skipped': auto_skip or 0,
             'sched_failed': auto_fail or 0,
+            'dates': [parse_date(day).isoformat() for day in auto_dates.split(',')[:84] if day],
         }
 
     return templates.TemplateResponse(request, 'dashboard.html', {
@@ -734,6 +737,7 @@ def schedules_list(
     ok: Optional[int] = None,
     skip: Optional[int] = None,
     fail: Optional[int] = None,
+    failed_dates: str = "",
     wiped: Optional[int] = None,
 ):
     """
@@ -768,6 +772,7 @@ def schedules_list(
     if ok is not None or skip is not None or fail is not None:
         bulk_summary = {'ok': ok or 0, 'skip': skip or 0, 'fail': fail or 0}
     return templates.TemplateResponse(request, 'schedules.html', {
+        'failed_dates': [parse_date(day).isoformat() for day in failed_dates.split(',')[:60] if day],
         'by_month': by_month,
         'today': today,
         'default_range_start': today.isoformat(),
@@ -861,7 +866,7 @@ def auto_plan_all(
     return RedirectResponse(
         f'/?auto_sf={sf_added}&auto_out={outing_added}'
         f'&auto_sched={sched_added}&auto_skip={sched_skipped}'
-        f'&auto_fail={len(sched_failed)}',
+        f'&auto_fail={len(sched_failed)}' + ('&auto_dates=' + ','.join(sched_failed) if sched_failed else ''),
         status_code=303,
     )
 
@@ -927,6 +932,8 @@ def schedules_generate_range(start: str = Form(...), end: str = Form(...)):
     store.save_ledger(book)
 
     summary = f"ok={len(succeeded)}&skip={len(skipped_existing)}&fail={len(failed)}"
+    if failed:
+        summary += "&failed_dates=" + ",".join(day for day, _ in failed)
     return RedirectResponse(f'/schedules?{summary}', status_code=303)
 
 
@@ -942,6 +949,7 @@ def schedule_view(request: Request, date_str: str):
     is_weekend = domain.is_weekend(d)
 
     saved = store.schedule_on(d)
+    book = store.load_ledger()
     active = store.active_users()
     statuses = build_statuses(d, active, longnight_names=set())
     issues = feasibility_report(group, is_weekend, active, statuses)
@@ -955,6 +963,7 @@ def schedule_view(request: Request, date_str: str):
         'date': d,
         'group_letter': work_group[group],
         'is_weekend': is_weekend,
+        'legacy': d.isoformat() in book['recorded_dates'] and d.isoformat() not in book.get('daily_counts', {}),
         'has_schedule': saved is not None,
         'active': active,
         'statuses': statuses,
@@ -972,7 +981,10 @@ def schedule_view(request: Request, date_str: str):
 def schedule_generate(date_str: str):
     d = parse_date(date_str)
     active = store.active_users()
-    sched = domain.generate_and_persist(d, active)
+    try:
+        sched = domain.generate_and_persist(d, active)
+    except LegacyDay as exc:
+        raise HTTPException(409, str(exc)) from exc
     if sched is None:
         raise HTTPException(409, "현재 명단으로 만들 수 있는 근무표가 없습니다. 휴가/외출 인원을 조정하세요.")
     return RedirectResponse(f'/schedule/{d.isoformat()}', status_code=303)

@@ -145,14 +145,8 @@ def generate_and_persist(
     Run `solve_day` for `d`, persist the schedule, fold the result into the
     ledger (idempotently), and return the resulting schedule dict.
 
-    Idempotency contract: if `d.isoformat()` is already in
-    `book['recorded_dates']`, the schedule is still saved (overwriting any
-    prior version) but the ledger is NOT bumped a second time. So calling
-    this twice for the same date counts as one ledger update.
-
-    `book` is the loaded ledger (if the caller already has it for batch
-    operations); we'll load + save it ourselves if not given. Returns the
-    schedule on success, or `None` on infeasibility.
+    Exclude any previous assignment for this date before solving. Only a
+    successful solve replaces the date's contribution in the fairness ledger.
     """
     group = today_group(d)
     statuses = build_statuses(d, active, longnight_names=longnight_names)
@@ -163,18 +157,17 @@ def generate_and_persist(
 
     sched = solve_day(
         group, is_weekend(d), active, statuses,
-        work_count_before=_ledger.work_count_for_solver(book, active),
+        work_count_before=_ledger.work_count_for_solver(_ledger.without_day(book, d.isoformat()), active),
     )
     if sched is None:
         return None
 
     store.save_schedule(d, work_group[group], is_weekend(d), sched)
 
-    if d.isoformat() not in book.get('recorded_dates', []):
-        candidates, sf_users = split_for_ledger(active, statuses)
-        _ledger.update(book, sched, candidates, group, d.isoformat(), sf_users=sf_users)
-        if own_book:
-            store.save_ledger(book)
+    candidates, sf_users = split_for_ledger(active, statuses)
+    _ledger.update(book, sched, candidates, group, d.isoformat(), sf_users=sf_users)
+    if own_book:
+        store.save_ledger(book)
     return sched
 
 
