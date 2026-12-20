@@ -50,4 +50,6 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    main()
+    import store
+    with store.transaction():
+        main()

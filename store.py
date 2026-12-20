@@ -37,7 +37,12 @@ from datetime import date
 from typing import Optional
 
 
-DATA_DIR = 'data'
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from filelock import FileLock
+
+DATA_DIR = os.environ.get('SCHEDULER_DATA_DIR', 'data')
 
 USERS_PATH       = os.path.join(DATA_DIR, 'users.json')
 VACATIONS_PATH   = os.path.join(DATA_DIR, 'vacations.json')
@@ -138,6 +143,9 @@ def _load_json(path: str, default):
     surfaces clearly in the FastAPI 500 page instead of as a confusing
     parser traceback.
     """
+    pending = _changes.get()
+    if pending is not None and path in pending:
+        return deepcopy(pending[path]) if pending[path] is not None else default
     if not os.path.exists(path):
         return default
     try:
@@ -150,7 +158,77 @@ def _load_json(path: str, default):
         ) from e
 
 
+_changes = ContextVar("pending_files", default=None)
+
+
+def data_files():
+    paths = (USERS_PATH, VACATIONS_PATH, OUTINGS_PATH, STRIKEFORCE_PATH,
+             SETTINGS_PATH, SCHEDULES_PATH, LEDGER_PATH)
+    return {os.path.basename(path): path for path in paths}
+
+
+def _sync_directory():
+    if hasattr(os, 'O_DIRECTORY'):
+        fd = os.open(DATA_DIR, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _replay(journal):
+    if not os.path.exists(journal):
+        return
+    with open(journal, encoding='utf-8') as src:
+        entries = json.load(src)
+    files = data_files()
+    if not isinstance(entries, dict) or not entries.keys() <= files.keys():
+        raise RuntimeError('복구 파일을 확인하세요.')
+    for name, payload in entries.items():
+        path = files[name]
+        if payload is None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        else:
+            _write_json(path, payload)
+    _sync_directory()
+    os.remove(journal)
+    _sync_directory()
+
+
+@contextmanager
+def transaction():
+    """Serialize app/CLI operations. A durable journal is the commit point."""
+    if _changes.get() is not None:
+        yield
+        return
+    _ensure_data_dir()
+    with FileLock(os.path.join(DATA_DIR, '.718.lock'), timeout=0):
+        journal = os.path.join(DATA_DIR, '.718.pending.json')
+        _replay(journal)
+        changes = {}
+        token = _changes.set(changes)
+        try:
+            yield
+            if changes:
+                _write_json(journal, {os.path.basename(k): v for k, v in changes.items()})
+                _sync_directory()
+                _replay(journal)
+        finally:
+            _changes.reset(token)
+
+
 def _save_json(path: str, payload) -> None:
+    pending = _changes.get()
+    if pending is None:
+        _write_json(path, payload)
+    else:
+        pending[path] = deepcopy(payload)
+
+
+def _write_json(path: str, payload) -> None:
     """
     Write JSON atomically: write to `path.tmp`, fsync, then `os.replace`.
 
@@ -353,14 +431,9 @@ def reset_schedules_and_ledger() -> None:
     Used by the web UI's "전체 초기화" button when the user wants to
     regenerate every saved schedule from scratch (e.g. after a rule change).
     """
-    # `try / except FileNotFoundError` is the idiomatic non-TOCTOU way to do
-    # "delete if it exists" — equivalent number of lines, one fewer syscall,
-    # no race window between the check and the unlink.
-    for path in (SCHEDULES_PATH, LEDGER_PATH):
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
+    with transaction():
+        for path in (SCHEDULES_PATH, LEDGER_PATH):
+            _save_json(path, None)
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +446,7 @@ def load_schedules() -> dict:
 
 
 def save_schedule(d: date, group_letter: str, is_weekend: bool,
-                  assignments: dict[str, list[tuple[int, int]]]) -> None:
+                  assignments: dict[str, list[tuple[int, int]]], availability=None) -> None:
     """Add or replace today's schedule. `assignments` = name -> [(slot, site), ...]."""
     all_scheds = load_schedules()
     all_scheds[d.isoformat()] = {
@@ -382,6 +455,8 @@ def save_schedule(d: date, group_letter: str, is_weekend: bool,
         'assignments': {name: [list(t) for t in slots]
                         for name, slots in assignments.items()},
     }
+    if availability is not None:
+        all_scheds[d.isoformat()]['availability'] = availability
     _save_json(SCHEDULES_PATH, all_scheds)
 
 
@@ -434,3 +509,20 @@ def load_ledger() -> dict:
 
 def save_ledger(data: dict) -> None:
     _save_json(LEDGER_PATH, data)
+
+
+def rename_history(old, new, counters):
+    """Names are historical keys. Move all references in the current transaction."""
+    book = load_ledger()
+    schedules = load_schedules()
+    tables = [row['assignments'] for row in schedules.values()]
+    tables += [book.get(key, {}) for key in (*counters, 'last_outing')]
+    for day in book.get('daily_counts', {}).values():
+        tables.extend(day[key] for key in counters)
+    if any(new in table for table in tables):
+        raise ValueError('기존 기록에 사용된 이름입니다.')
+    for table in tables:
+        if old in table:
+            table[new] = table.pop(old)
+    _save_json(SCHEDULES_PATH, schedules)
+    save_ledger(book)

@@ -2,12 +2,13 @@
 {% block title %}달력 (휴가/외출){% endblock %}
 {% block content %}
 <h1>달력 — 휴가 / 외출</h1>
+<p id="calendar-message" role="status" aria-live="polite">휴가 관리에서 등록한 기록은 해당 화면에서 변경하세요.</p>
 
 <div class="card">
     <p class="muted">
         각 셀 클릭 시 <strong>비어있음 → 휴(휴가) → 외(외출) → 비어있음</strong> 순서로 순환합니다.
         외출은 날짜에 따라 자동으로 토요일/일요일/평일로 분류됩니다.
-        Range: <strong>{{ start_date }}</strong> ~ <strong>{{ date_list[-1] }}</strong>
+        기간 <strong>{{ start_date }}</strong> ~ <strong>{{ date_list[-1] }}</strong>
     </p>
     <div class="inline" style="flex-wrap:wrap; gap:0.4rem;">
         <a href="/calendar?start={{ prev_start }}&days={{ date_list|length }}" class="btn secondary">← 이전 {{ date_list|length }}일</a>

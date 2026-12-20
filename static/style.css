@@ -307,3 +307,15 @@ td.sun, th.sun { color: #b91c1c; font-weight: 600; }
 @media (max-width: 760px) {
     button, .btn, input[type=date], .retry-day { min-height: 44px; }
 }
+
+@media print {
+    header, form, .no-print, .btn, button, .reset-tools { display: none !important; }
+    main, body { background: white; color: black; margin: 0; padding: 0; }
+    .slot-card, tr { break-inside: avoid; }
+    .card { box-shadow: none; border: none; padding: 0; }
+}
+
+.locks { display:grid; gap:.5rem; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
+.locks input { width:auto; }
+details.no-print, form details { margin: .85rem 0; }
+summary { cursor:pointer; }

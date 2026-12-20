@@ -1,0 +1,10 @@
+services:
+  scheduler:
+    image: local/718-scheduler:release
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - schedules:/data
+volumes:
+  schedules:

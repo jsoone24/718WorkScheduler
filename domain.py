@@ -135,11 +135,16 @@ def invert_schedule(
     return by_slot_site, per_person
 
 
+def availability(active, statuses):
+    return {str(u.id): statuses.get(u.name, '') for u in active}
+
+
 def generate_and_persist(
     d: date,
     active: List[store.User],
     longnight_names: set[str] | None = None,
     book: dict | None = None,
+    fixed: dict | None = None,
 ) -> Optional[dict]:
     """
     Run `solve_day` for `d`, persist the schedule, fold the result into the
@@ -157,12 +162,13 @@ def generate_and_persist(
 
     sched = solve_day(
         group, is_weekend(d), active, statuses,
+        fixed=fixed,
         work_count_before=_ledger.work_count_for_solver(_ledger.without_day(book, d.isoformat()), active),
     )
     if sched is None:
         return None
 
-    store.save_schedule(d, work_group[group], is_weekend(d), sched)
+    store.save_schedule(d, work_group[group], is_weekend(d), sched, availability(active, statuses))
 
     candidates, sf_users = split_for_ledger(active, statuses)
     _ledger.update(book, sched, candidates, group, d.isoformat(), sf_users=sf_users)

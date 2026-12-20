@@ -1,5 +1,7 @@
 # 718 Duty Scheduler
 
+[한국어 사용 안내](README.ko.md) · [편성 규칙](docs/SOLVER.md)
+
 A daily duty-roster planner for the **718 auxiliary police 2분대** (~21 officers).
 Replaces the old random-greedy scheduler that hung on tight inputs with a
 constraint-programming solver, a small JSON-backed store, and a local web UI
@@ -130,7 +132,7 @@ encoding, and the strike-force credit system.
 ├── tests/
 │   ├── conftest.py          ← isolated tmp-dir fixtures
 │   └── test_smoke.py        ← 17-test smoke suite
-├── templates/               ← Jinja2 + HTMX
+├── templates/               ← Jinja2 + local JavaScript
 ├── static/style.css
 └── data/
     ├── users.json           ← roster + preferences (tracked)
@@ -143,8 +145,8 @@ encoding, and the strike-force credit system.
 ## Tests
 
 ```bash
-pytest                       # 17 tests, < 1 second
-pytest -v                    # verbose
+python -m pytest -q
+python -m pytest -v
 ```
 
 Each test runs against a fresh `tmp_path` data directory — they never touch
@@ -168,8 +170,8 @@ silently.
 
 ## Limits
 
-- **Single user.** No locking around file writes — concurrent operators
-  could trample each other.
+- **Single user.** Requests use an exclusive file lock. If a job is running,
+  a second request gets HTTP 409. Retry after the first job finishes.
 - **JSON files, not a database.** Fine up to thousands of records; well
   beyond that you'd want SQLite.
 - **One platoon's worth of regulations baked in** (constants.py). Adapting
@@ -186,7 +188,11 @@ leaves the saved roster and counters intact. Later rosters stay as scheduled.
 
 Older totals without a daily breakdown remain readable. Those dates cannot
 be overwritten safely. Back up the entire `data/` folder before any reset.
-Run one local process at a time. The two JSON files are saved separately.
+Use the schedule page to keep selected rows fixed, swap two duties,
+download CSV, print or download a backup. A failed swap preserves the original.
+The app stages each request and replays interrupted writes on the next request.
+Restore a trusted ZIP into a new directory and set `SCHEDULER_DATA_DIR` to it before startup.
+Backups contain names and absence details. Keep them private.
 
 Batch results link directly to failed dates. Check absences and coverage on
 those days, then retry the range. Saved dates are skipped.

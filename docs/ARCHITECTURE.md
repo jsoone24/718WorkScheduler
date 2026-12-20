@@ -120,12 +120,9 @@ rather than baking it in.
 
 ## Templates
 
-Server-rendered Jinja2. HTMX (loaded from CDN in `templates/base.html`)
-handles in-page updates so individual cell-toggles don't reload the
-whole page. There is no JavaScript build step, no React, no bundler.
-
-`templates/_calendar_cell.html` is the only HTMX-returned partial; every
-other template is a full page extending `templates/base.html`.
+Jinja2 renders pages and individual calendar cells. The bundled
+`static/calendar.js` posts a cell change and replaces it only after a successful response.
+No external script is needed.
 
 ## Threading and async
 
@@ -138,3 +135,14 @@ pathological input cannot pin a worker forever.
 For a single-user local app this is the right trade-off — async would
 add complexity without any throughput benefit, and json read/write +
 solver CPU dominate any perceivable latency.
+
+
+## Saving changes
+
+A local file lock covers the full request, including all reads before the solve.
+A second operation gets HTTP 409 while the first one runs. A context-local
+dictionary stages JSON changes until the route returns. Exceptions discard
+that dictionary. At commit, the app writes and syncs a journal before replacing
+the affected files. The next transaction replays an interrupted commit before
+reading any data. Use a local disk and run maintenance scripts inside
+`store.transaction()`. Editors and other programs do not honor the lock.

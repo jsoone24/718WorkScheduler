@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}요청 확인 · 718{% endblock %}
+{% block content %}
+<section class="card" role="alert">
+    <h1>요청을 처리하지 못했습니다</h1>
+    <p>{{ message }}</p>
+    <button onclick="history.back()">이전 화면</button>
+    <a class="btn secondary" href="/schedules">근무표 확인</a>
+</section>
+{% endblock %}

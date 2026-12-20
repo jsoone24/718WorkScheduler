@@ -33,11 +33,20 @@ DESIGN NOTES
 - All data goes through store.py (JSON files).
 - Solver / outing_scheduler modules are pure and side-effect-free; the routes
   here orchestrate them and persist the results.
-- For HTMX-aware responses, we usually return a fragment (just the updated
-  table row) for hx-* requests, full pages otherwise.
+- For calendar responses, we usually return a fragment (just the updated
+  table row) for cell requests, full pages otherwise.
 """
 
 import datetime
+import csv
+import hashlib
+import io
+import json
+import zipfile
+
+from filelock import Timeout
+from fastapi.routing import APIRoute
+from fastapi.responses import Response, JSONResponse
 from typing import Optional
 
 from fastapi import FastAPI, Form, Request, HTTPException
@@ -55,7 +64,23 @@ from constants import work_group, Timetable
 from solver import feasibility_report, SLOT_24H, SITE_NAMES
 
 
+class StoreRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def serialized(request):
+            if request.method == 'POST' and request.headers.get('sec-fetch-site') == 'cross-site':
+                raise HTTPException(403, '이 화면에서 직접 요청해 주세요.')
+            try:
+                with store.transaction():
+                    return await handle(request)
+            except Timeout:
+                raise HTTPException(409, '다른 작업을 처리 중입니다. 잠시 후 다시 시도하세요.')
+        return serialized
+
+
 app = FastAPI(title="718 Duty Scheduler")
+app.router.route_class = StoreRoute
 app.mount('/static', StaticFiles(directory='static'), name='static')
 # Jinja2Templates uses jinja2.select_autoescape() by default — autoescape is
 # ON for .html / .xml files. Confirmed by inspecting `templates.env.autoescape`.
@@ -68,6 +93,14 @@ templates = Jinja2Templates(directory='templates')
 # Helpers
 # ---------------------------------------------------------------------------
 
+@app.exception_handler(HTTPException)
+async def show_problem(request: Request, exc: HTTPException):
+    if 'text/html' in request.headers.get('accept', ''):
+        return templates.TemplateResponse(request, 'problem.html', {'message': exc.detail},
+                                          status_code=exc.status_code, headers=exc.headers)
+    return JSONResponse({'detail': exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
 # Thin re-exports — kept locally so existing call sites don't have to change.
 # Actual implementations live in domain.py so the CLI driver shares them.
 compute_today_group = domain.today_group
@@ -77,7 +110,10 @@ build_statuses = domain.build_statuses
 def parse_date(s: str) -> datetime.date:
     """Parse YYYY-MM-DD with a clean 400 on malformed input."""
     try:
-        return datetime.date.fromisoformat(s)
+        parsed = datetime.date.fromisoformat(s)
+        if parsed.isoformat() != s:
+            raise ValueError
+        return parsed
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail=f"날짜 형식 오류: {s!r}")
 
@@ -224,6 +260,15 @@ def users_toggle(user_id: int):
 
 @app.post('/users/{user_id}/delete')
 def users_delete(user_id: int):
+    target = store.user_by_id(user_id)
+    if not target:
+        raise HTTPException(404, '대원을 찾을 수 없습니다.')
+    history = store.load_ledger()
+    if (any(row.user_id == user_id for row in
+            store.load_vacations() + store.load_outings() + store.load_strikeforce())
+            or any(target.name in row['assignments'] for row in store.load_schedules().values())
+            or any(history.get(k, {}).get(target.name) for k in (*ledger.COUNTERS, 'last_outing'))):
+        raise HTTPException(409, '기록이 있는 대원은 삭제할 수 없습니다. 비활성화를 사용하세요.')
     users = [u for u in store.load_users() if u.id != user_id]
     store.save_users(users)
     return RedirectResponse('/users', status_code=303)
@@ -252,7 +297,15 @@ def users_edit_post(
     users = store.load_users()
     for u in users:
         if u.id == user_id:
-            u.name = name.strip() or u.name
+            name = name.strip()
+            if not name or any(other.id != user_id and other.name == name for other in users):
+                raise HTTPException(409, '이름을 비워 두거나 다른 대원과 같은 이름을 쓸 수 없습니다.')
+            if u.name != name:
+                try:
+                    store.rename_history(u.name, name, ledger.COUNTERS)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+            u.name = name
             u.active = active == 'on'
             u.preferences = {
                 'A': store.Preferences(times3=parse_csv_ints(times3_a), times2=parse_csv_ints(times2_a)),
@@ -360,7 +413,7 @@ def calendar_cell_toggle(
     """
     Cycle this cell's status: none → vacation → outing(weekend/weekday auto)
                                   → none.
-    Returns just the updated cell HTML (HTMX swaps it in).
+    Returns just the updated cell HTML (calendar.js swaps it in).
     """
     d = parse_date(date_str)
     user = store.user_by_id(user_id)
@@ -383,6 +436,10 @@ def calendar_cell_toggle(
             out_kind = o.kind
             break
 
+    if on_vac and any(v.user_id == user.id and v.start <= date_str <= v.end
+                      and (v.start != v.end or v.kind != 'vacation' or v.notes != '(달력에서 추가)')
+                      for v in store.load_vacations()):
+        raise HTTPException(409, '등록된 휴가·사고는 휴가 관리에서 변경하세요.')
     # Cycle: none → vacation → outing → none
     if not on_vac and not out_kind:
         # add vacation
@@ -421,7 +478,7 @@ def calendar_cell_toggle(
         outs = [o for o in store.load_outings()
                 if not (o.user_id == user.id and o.outing_date == d.isoformat())]
         store.save_outings(outs)
-        new_status = ''
+        new_status = 'vacation' if on_vac else ''
 
     return templates.TemplateResponse(request, '_calendar_cell.html', {
         'user_id': user.id,
@@ -445,6 +502,14 @@ def vacations_page(request: Request):
     })
 
 
+def check_available(user_id, start, end):
+    spans = store.load_vacations() + store.load_strikeforce()
+    overlap = any(r.user_id == user_id and r.start <= end and start <= r.end for r in spans)
+    if overlap or any(o.user_id == user_id and start <= o.outing_date <= end
+                      for o in store.load_outings()):
+        raise HTTPException(409, '해당 기간에 휴가, 외출 또는 타격대 일정이 있습니다. 달력을 확인하세요.')
+
+
 @app.post('/vacations')
 def vacations_create(
     user_id: int = Form(...),
@@ -458,6 +523,7 @@ def vacations_create(
         raise HTTPException(400, "시작일은 종료일과 같거나 이전이어야 합니다")
     if not store.user_by_id(user_id):
         raise HTTPException(404, "대원을 찾을 수 없습니다")
+    check_available(user_id, start, end)
     vacations = store.load_vacations()
     vacations.append(store.Vacation(
         id=store.next_vacation_id(),
@@ -517,6 +583,7 @@ def outings_create(
     parse_date(outing_date)
     if not store.user_by_id(user_id):
         raise HTTPException(404, "대원을 찾을 수 없습니다")
+    check_available(user_id, outing_date, outing_date)
     outings = store.load_outings()
     outings.append(store.Outing(
         id=store.next_outing_id(),
@@ -687,6 +754,7 @@ def strikeforce_create(
         raise HTTPException(400, "시작일은 종료일과 같거나 이전이어야 합니다")
     if not store.user_by_id(user_id):
         raise HTTPException(404, "대원을 찾을 수 없습니다")
+    check_available(user_id, start, end)
     items = store.load_strikeforce()
     items.append(store.StrikeForce(
         id=store.next_strikeforce_id(),
@@ -925,6 +993,8 @@ def schedules_generate_range(start: str = Form(...), end: str = Form(...)):
                 failed.append((iso, '실현 불가능 — 인원/제약 확인 필요'))
             else:
                 succeeded.append(iso)
+        if cur == end_d:
+            break
         cur += datetime.timedelta(days=1)
 
     # Save the ledger once at the end (generate_and_persist mutated it in place
@@ -940,6 +1010,10 @@ def schedules_generate_range(start: str = Form(...), end: str = Form(...)):
 @app.get('/schedule', response_class=HTMLResponse)
 def schedule_today(request: Request):
     return RedirectResponse(f'/schedule/{datetime.date.today().isoformat()}', status_code=303)
+
+
+def revision(saved):
+    return hashlib.sha256(json.dumps(saved, sort_keys=True).encode()).hexdigest()
 
 
 @app.get('/schedule/{date_str}', response_class=HTMLResponse)
@@ -958,6 +1032,8 @@ def schedule_view(request: Request, date_str: str):
     per_person = None
     if saved:
         by_slot_site, per_person = domain.invert_schedule(saved['assignments'])
+        if 'availability' in saved and saved['availability'] != domain.availability(active, statuses):
+            issues = [*issues, '편성 후 대원이나 휴가·외출·타격대 상태가 변경됐습니다. 배포 전 다시 편성하세요.']
 
     return templates.TemplateResponse(request, 'schedule.html', {
         'date': d,
@@ -974,19 +1050,46 @@ def schedule_view(request: Request, date_str: str):
         'site_names': SITE_NAMES,
         'by_slot_site': by_slot_site,
         'per_person': per_person,
+        'revision': revision(saved),
+        'shifts': [(name, slot, site) for name, slots in per_person or [] for slot, site in slots],
     })
 
 
 @app.post('/schedule/{date_str}/generate')
-def schedule_generate(date_str: str):
+def schedule_generate(date_str: str, version: str = Form(''),
+                      locked: list[str] = Form([]), first: int = Form(-1), second: int = Form(-1)):
     d = parse_date(date_str)
     active = store.active_users()
+    saved = store.schedule_on(d)
+    fixed = {}
+    if version or locked or first != -1 or second != -1:
+        if not saved or version != revision(saved):
+            raise HTTPException(409, '근무표가 변경되었습니다. 새로고침하고 다시 선택하세요.')
+        assignments = saved['assignments']
+        if first != -1 or second != -1:
+            _, ordered = domain.invert_schedule(assignments)
+            shifts = [(name, pair) for name, slots in ordered for pair in slots]
+            if locked or not (0 <= first < len(shifts) and 0 <= second < len(shifts)):
+                raise HTTPException(400, '교환할 두 근무를 선택하세요.')
+            a, x = shifts[first]
+            b, y = shifts[second]
+            if a == b or x == y or set(assignments) != {u.name for u in active}:
+                raise HTTPException(409, '같은 대원·같은 근무이거나 명단이 변경되었습니다.')
+            assignments[a].remove(x)
+            assignments[b].remove(y)
+            assignments[a].append(y)
+            assignments[b].append(x)
+            fixed = assignments
+        else:
+            if not set(locked) <= assignments.keys():
+                raise HTTPException(400, '명단에 없는 대원입니다.')
+            fixed = {name: assignments[name] for name in locked}
     try:
-        sched = domain.generate_and_persist(d, active)
+        sched = domain.generate_and_persist(d, active, fixed=fixed)
     except LegacyDay as exc:
         raise HTTPException(409, str(exc)) from exc
     if sched is None:
-        raise HTTPException(409, "현재 명단으로 만들 수 있는 근무표가 없습니다. 휴가/외출 인원을 조정하세요.")
+        raise HTTPException(409, "편성할 수 없습니다. 기존 근무표는 유지됩니다. 시간 중복, 고정 대원과 휴가·외출 인원을 확인하세요.")
     return RedirectResponse(f'/schedule/{d.isoformat()}', status_code=303)
 
 
@@ -1037,3 +1140,43 @@ def ledger_view(request: Request):
         'days_recorded': book.get('days_recorded', 0),
         'last_date': book.get('last_date'),
     })
+
+
+def attachment(payload, filename, media):
+    return Response(payload, media_type=media, headers={
+        'Content-Disposition': f'attachment; filename="{filename}"',
+        'Cache-Control': 'no-store',
+    })
+
+
+@app.get('/exports/backup.zip')
+def backup():
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, path in store.data_files().items():
+            payload = store._load_json(path, None)
+            if payload is not None:
+                archive.writestr(name, json.dumps(payload, ensure_ascii=False, indent=2))
+    return attachment(stream.getvalue(), '718-backup.zip', 'application/zip')
+
+
+@app.get('/exports/duty.csv')
+def export_duty(start: str = '', end: str = ''):
+    begin = parse_date(start) if start else datetime.date.min
+    finish = parse_date(end) if end else datetime.date.max
+    if begin > finish:
+        raise HTTPException(400, '날짜 순서를 확인하세요.')
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream)
+    writer.writerow(['날짜', '조', '시간', '근무지', '대원'])
+    for iso, entry in sorted(store.load_schedules().items()):
+        if begin <= parse_date(iso) <= finish:
+            group = next(k for k, label in work_group.items() if label == entry['group'])
+            rows = sorted((slot, site, name) for name, shifts in entry['assignments'].items()
+                          for slot, site in shifts)
+            for slot, site, name in rows:
+                if name.lstrip().startswith(('=', '+', '-', '@')) or name.startswith(('\t','\r','\n')):
+                    name = "'" + name
+                hour = SLOT_24H[group][Timetable[group][slot]]
+                writer.writerow([iso, entry['group'], f'{hour:02d}:00', SITE_NAMES[site], name])
+    return attachment(stream.getvalue().encode('utf-8-sig'), '718-duty.csv', 'text/csv')

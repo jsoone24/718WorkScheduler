@@ -2,6 +2,7 @@
 {% block title %}{{ date }} 근무표{% endblock %}
 {% block content %}
 <h1>{{ date }} 근무표 — {{ group_letter }}조 {% if is_weekend %}(주말){% else %}(평일){% endif %}</h1>
+{% if has_schedule %}<p class="no-print"><a href="/exports/duty.csv?start={{ date }}&amp;end={{ date }}">당일 CSV 받기</a> · <button type="button" onclick="window.print()">인쇄 / PDF 저장</button></p>{% endif %}
 
 <div class="card">
     <h2>당일 상태</h2>
@@ -27,8 +28,36 @@
     {% else %}
     <form action="/schedule/{{ date }}/generate" method="post" style="display:inline"
           onsubmit="return confirm('근무표를 다시 생성하시겠습니까? 기존 결과가 덮어쓰기 됩니다.')">
+        <input type="hidden" name="version" value="{{ revision }}">
+        <details>
+            <summary>일부 대원의 근무를 고정하고 다시 편성</summary>
+            <p>이번 편성에서 그대로 둘 대원을 선택하세요. 아무도 선택하지 않으면 전체를 다시 편성합니다.</p>
+            <div class="locks">
+            {% for name, slots in per_person %}
+                <label><input type="checkbox" name="locked" value="{{ name }}"> {{ name }} ({{ slots|length }}타)</label>
+            {% endfor %}
+            </div>
+        </details>
         <button type="submit" class="secondary">재생성</button>
     </form>
+    <details class="no-print">
+        <summary>두 근무 교환</summary>
+        <p>두 대원의 근무 하나씩만 맞바꿉니다. 시간이 겹치거나 배치 규칙에 맞지 않으면 저장하지 않습니다.</p>
+        <form class="inline" method="post" action="/schedule/{{ date }}/generate">
+            <input type="hidden" name="version" value="{{ revision }}">
+            {% for key in ['first', 'second'] %}
+            <label>{{ loop.index }}번 근무
+                <select required name="{{ key }}">
+                    <option value="">선택</option>
+                    {% for name, slot, site in shifts %}
+                    <option value="{{ loop.index0 }}">{{ name }} · {{ '%02d'|format(slot_24h[times[slot]]) }}시 {{ site_names[site] }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% endfor %}
+            <button type="submit">교환하고 저장</button>
+        </form>
+    </details>
     {% endif %}
 </div>
 

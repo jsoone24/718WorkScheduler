@@ -10,3 +10,6 @@ data/schedules.json
 data/ledger.json
 data/settings.json
 data/*.json.tmp
+
+data/.718*
+.venv/

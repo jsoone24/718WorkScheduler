@@ -56,11 +56,14 @@
             <input type="date" id="range_end" name="end" value="{{ default_range_end }}" required>
         </div>
         <button type="submit">기간 근무표 만들기</button>
+        <button class="secondary" type="submit" formmethod="get" formaction="/exports/duty.csv">기간 CSV 받기</button>
     </form>
 </div>
 
 <div class="card">
     <h2>저장된 근무표</h2>
+    <p><a href="/exports/duty.csv">전체 근무표 CSV</a> · <a href="/exports/backup.zip">전체 자료 백업 (ZIP)</a></p>
+    <p class="muted">백업에는 대원 명단과 휴가 사유가 포함됩니다. 안전한 곳에 보관하세요.</p>
     {% if by_month %}
         {% for ym, scheds in by_month.items() %}
         <h3 style="margin-top:1.5rem;">{{ ym }} ({{ scheds|length }}일)</h3>

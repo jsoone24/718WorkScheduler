@@ -58,6 +58,7 @@ def solve_day(
     work_count_before: Optional[Dict[str, int]] = None,  # cumulative slots per person from prior days
     fairness_weight: int = 10,   # how much to weigh fairness against preferences
     seed: Optional[int] = None,  # optional, for reproducible random tie-breaking
+    fixed: Optional[Dict[str, List[Tuple[int, int]]]] = None,
 ) -> Optional[Dict[str, List[Tuple[int, int]]]]:
     """
     Build and solve the day's scheduling problem.
@@ -148,6 +149,18 @@ def solve_day(
         for s in range(NUM_SLOTS):
             for l in range(NUM_SITES):
                 x[p, s, l] = model.NewBoolVar(f'x_p{p}_s{s}_l{l}')
+
+    # Lock the entire row, including unassigned slots. All other rules remain active.
+    for name, shifts in (fixed or {}).items():
+        required = {tuple(pair) for pair in shifts}
+        if name not in idx_of or len(required) != len(shifts):
+            return None
+        p = idx_of[name]
+        if any((p, s, l) not in x for s, l in required):
+            return None
+        for s in range(NUM_SLOTS):
+            for l in range(NUM_SITES):
+                model.Add(x[p, s, l] == int((s, l) in required))
 
     # ----- Hard constraint A: no double-booking -----
     # In any one slot, a person is at AT MOST one site. They might be at NONE
