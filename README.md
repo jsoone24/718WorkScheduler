@@ -9,6 +9,10 @@ for managing vacations / outings / strike-force rotations.
 
 The whole thing runs on a single laptop — no database, no auth, no cloud.
 
+![Generating seven daily rosters and opening Monday’s assignments](docs/media/plan-week.gif)
+
+Choose a date range and click **기간 근무표 만들기** to generate the week. Select **보기** beside a date to see who covers each shift. The demo uses 21 fictional officers.
+
 ---
 
 ## What it does
@@ -74,6 +78,8 @@ Typical sequence for one administrator running this:
 7. **`/ledger`** — verify fairness over time. Activity rate (`활용률`) should
    stay tightly clustered (~0.05 spread is normal, 0.20+ suggests something
    skewing the input).
+
+![Daily roster grouped by shift and duty station, showing assigned and required headcounts](docs/media/daily-roster.png)
 
 The **달력 page** is the calendar grid (rows = officers, columns = days);
 click any cell to cycle `none → 휴가 → 외출 → none`.
