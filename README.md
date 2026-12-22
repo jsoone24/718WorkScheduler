@@ -2,8 +2,12 @@
 
 [한국어 사용 안내](README.ko.md) · [Scheduling rules](docs/DOMAIN.md) · [Solver](docs/SOLVER.md)
 
-I served in Auxiliary Police Unit 718 in Seoul from 2018 to 2020. This scheduler
-uses the shift patterns and staffing rules of my squad, 2분대.
+I served in Auxiliary Police Unit 718 in Seoul from 2018 to 2020.
+I first tried to automate my squad's duty roster in 2018 but didn't finish
+the project then. An early version of the scheduler appeared in 2020.
+
+In 2026, I used AI coding tools to rebuild the scheduler with OR-Tools
+CP-SAT and add a local web interface.
 
 For each day, the scheduler fills the required posts with the officers available.
 It accounts for leave and standby assignments, then weighs shift preferences
